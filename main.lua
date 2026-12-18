@@ -1,4 +1,5 @@
 local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
@@ -35,7 +36,7 @@ if not okParent or not gui.Parent then
 end
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 300, 0, 210)
+frame.Size = UDim2.new(0, 300, 0, 246)
 frame.Position = UDim2.new(0.5, -150, 0.3, 0)
 frame.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
 frame.BorderSizePixel = 0
@@ -158,8 +159,9 @@ refreshBtn.Text = "⟳  ATUALIZAR"
 refreshBtn.Parent = frame
 Instance.new("UICorner", refreshBtn).CornerRadius = UDim.new(0, 6)
 
--- ===== ALVO (nick) =====
+-- ===== ALVO (nick / NPC) =====
 local targetPlayer = nil
+local targetNpc = nil
 
 local nickBox = Instance.new("TextBox")
 nickBox.Size = UDim2.new(1, -16, 0, 28)
@@ -194,8 +196,12 @@ local function findPlayer(query)
     return partial
 end
 
--- personagem que está sendo lido (alvo ou você)
+-- personagem que está sendo lido (NPC, alvo ou você)
 local function getTargetCharacter()
+    if targetNpc and targetNpc.Parent then
+        return targetNpc
+    end
+    targetNpc = nil
     if targetPlayer and targetPlayer.Parent then
         return targetPlayer.Character
     end
@@ -380,16 +386,37 @@ accToggle.MouseButton1Click:Connect(function()
 end)
 
 -- ===== LÓGICA PRINCIPAL =====
+-- pega Shirt/Pants do personagem; se não tiver os objetos (comum em NPC),
+-- tenta pelo HumanoidDescription
+local function getClothingIds(character)
+    local shirt = character:FindFirstChildOfClass("Shirt")
+    local pants = character:FindFirstChildOfClass("Pants")
+    local shirtId = shirt and extractId(shirt.ShirtTemplate)
+    local pantsId = pants and extractId(pants.PantsTemplate)
+
+    if not (shirtId and pantsId) then
+        local hum = character:FindFirstChildOfClass("Humanoid")
+        if hum then
+            local ok, desc = pcall(function() return hum:GetAppliedDescription() end)
+            if ok and desc then
+                if not shirtId and desc.Shirt ~= 0 then shirtId = tostring(desc.Shirt) end
+                if not pantsId and desc.Pants ~= 0 then pantsId = tostring(desc.Pants) end
+            end
+        end
+    end
+
+    return shirtId, pantsId
+end
+
 local function refresh()
     local character = getTargetCharacter()
     if not character then
         setShirt(nil)
         setPants(nil)
     else
-        local shirt = character:FindFirstChildOfClass("Shirt")
-        local pants = character:FindFirstChildOfClass("Pants")
-        setShirt(shirt and extractId(shirt.ShirtTemplate))
-        setPants(pants and extractId(pants.PantsTemplate))
+        local shirtId, pantsId = getClothingIds(character)
+        setShirt(shirtId)
+        setPants(pantsId)
     end
 
     if accOpen then pcall(refreshAccessories) end
@@ -407,6 +434,8 @@ refresh()
 
 -- ao confirmar o nick (Enter ou clicar fora), resolve o player e atualiza
 nickBox.FocusLost:Connect(function()
+    targetNpc = nil -- digitou um nick: sai do modo NPC
+
     local q = nickBox.Text:match("^%s*(.-)%s*$")
 
     if q == "" then
@@ -424,5 +453,102 @@ nickBox.FocusLost:Connect(function()
         end
     end
 
+    refresh()
+end)
+
+-- ===== SELEÇÃO DE NPC =====
+local selecting = false
+
+local npcBtn = Instance.new("TextButton")
+npcBtn.Size = UDim2.new(1, -52, 0, 28)
+npcBtn.Position = UDim2.new(0, 8, 0, 158)
+npcBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 75)
+npcBtn.BorderSizePixel = 0
+npcBtn.Font = Enum.Font.GothamBold
+npcBtn.TextSize = 11
+npcBtn.TextColor3 = Color3.fromRGB(160, 160, 255)
+npcBtn.TextTruncate = Enum.TextTruncate.AtEnd
+npcBtn.Text = "🎯 SELECIONAR NPC"
+npcBtn.Parent = frame
+Instance.new("UICorner", npcBtn).CornerRadius = UDim.new(0, 6)
+
+local npcClear = Instance.new("TextButton")
+npcClear.Size = UDim2.new(0, 28, 0, 28)
+npcClear.Position = UDim2.new(1, -36, 0, 158)
+npcClear.BackgroundColor3 = Color3.fromRGB(90, 35, 45)
+npcClear.BorderSizePixel = 0
+npcClear.Font = Enum.Font.GothamBold
+npcClear.TextSize = 12
+npcClear.TextColor3 = Color3.fromRGB(255, 255, 255)
+npcClear.Text = "✕"
+npcClear.Parent = frame
+Instance.new("UICorner", npcClear).CornerRadius = UDim.new(0, 6)
+
+local function updateNpcBtn()
+    if selecting then
+        npcBtn.Text = "👆 Clique no NPC... (clique aqui p/ cancelar)"
+        npcBtn.BackgroundColor3 = Color3.fromRGB(150, 110, 20)
+    elseif targetNpc then
+        npcBtn.Text = "🎯 NPC: " .. targetNpc.Name
+        npcBtn.BackgroundColor3 = Color3.fromRGB(30, 100, 50)
+    else
+        npcBtn.Text = "🎯 SELECIONAR NPC"
+        npcBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 75)
+    end
+end
+
+-- sobe da parte clicada até achar o Model que parece um personagem/NPC
+local function findCharacterModel(inst)
+    local m = inst:FindFirstAncestorOfClass("Model")
+    while m and m ~= workspace do
+        if m:FindFirstChildOfClass("Humanoid")
+            or m:FindFirstChildOfClass("Shirt")
+            or m:FindFirstChildOfClass("Pants") then
+            return m
+        end
+        m = m.Parent and m.Parent:FindFirstAncestorOfClass("Model")
+    end
+    return nil
+end
+
+npcBtn.MouseButton1Click:Connect(function()
+    selecting = not selecting
+    updateNpcBtn()
+end)
+
+npcClear.MouseButton1Click:Connect(function()
+    selecting = false
+    targetNpc = nil
+    updateNpcBtn()
+    refresh()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not selecting or gameProcessed then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1
+        and input.UserInputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
+    local ray = cam:ScreenPointToRay(input.Position.X, input.Position.Y)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { player.Character }
+
+    local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+    if not result then return end
+
+    local model = findCharacterModel(result.Instance)
+    if not model then return end -- não é NPC; continua selecionando
+
+    targetNpc = model
+    targetPlayer = nil
+    nickBox.Text = ""
+    nickBox.PlaceholderText = "👤 Nick do player (vazio = você)"
+    selecting = false
+    updateNpcBtn()
     refresh()
 end)
